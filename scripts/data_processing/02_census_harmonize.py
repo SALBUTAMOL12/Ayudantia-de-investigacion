@@ -307,16 +307,21 @@ def harmonize_2017():
     print('[2017] done: hh', len(hh), 'persons', len(per)); print(hh.describe().T.to_string())
 
 
+def read_2002(name, columns=None):
+    """One table of INE's 2002 CSV delivery (zipped, ';'-separated), with lower-case column names."""
+    import zipfile
+    z = zipfile.ZipFile(os.path.join(census_2002, 'ine_AH007T0014632', 'Censo 2002 CSV', '2002', f'CPV2002_{name}.csv.zip'))
+    df = pd.read_csv(z.open(z.namelist()[0]), sep=';', low_memory=False)
+    df.columns = df.columns.str.lower()
+    return df[columns] if columns else df
+
+
 def harmonize_2002():
-    """2002 census: persons + households + dwellings. Comuna of residence comes from the reconstruction of the
-    enumeration-area numbering (scripts/tools/reconstruct_2002_geography.py); the file has no urban/rural code,
-    so the urban status of each household is imputed from a logit fitted on CASEN 2003 (dwelling, services,
-    assets, region) and stored as a probability in `urban` (drawn per replication in script 04)."""
-    M = os.path.join(census_2002, 'microdata')
+    """2002 census: persons + households + dwellings, from INE's CSV delivery (request AH007T0014632). Comuna,
+    urban/rural area, distrito and zona come from INE's portafolio table (scripts/tools/build_2002_geography.py)."""
     geo = pd.read_parquet(os.path.join(data_final, 'census2002_portafolio_comuna.parquet'))
     print('[2002] loading persons ...')
-    per = pd.read_stata(os.path.join(M, 'persona.dta'), convert_categoricals=False,
-                        columns=['portafolio', 'vn', 'hn', 'pn', 'p17', 'p18', 'p19', 'p21', 'p22a', 'p22b', 'p25', 'p26a', 'p26b', 'p29', 'p30'])
+    per = read_2002('PERSONA', ['portafolio', 'vn', 'hn', 'pn', 'p17', 'p18', 'p19', 'p21', 'p22a', 'p22b', 'p25', 'p26a', 'p26b', 'p29', 'p30'])
     per = per[per.p17 != 15].copy()
     per['viv_id'] = per.portafolio.astype('int64') * 10000 + per.vn.astype('int64')
     per['hh_id'] = per.viv_id * 100 + per.hn.astype('int64')
@@ -347,10 +352,10 @@ def harmonize_2002():
     per['weight'] = 1.0; per['id_persona'] = per.pn
 
     print('[2002] dwellings and households ...')
-    viv = pd.read_stata(os.path.join(M, 'vivienda.dta'), convert_categoricals=False)
+    viv = read_2002('Vivienda')
     viv = viv[(viv.v2 == 1) & (viv.v1 <= 8)].copy()
     viv['viv_id'] = viv.portafolio.astype('int64') * 10000 + viv.vn_renumerado.astype('int64')   # persons/households carry the renumbered dwelling id
-    hog = pd.read_stata(os.path.join(M, 'hogares.dta'), convert_categoricals=False)
+    hog = read_2002('HOGARES')
     hog['hh_id'] = (hog.portafolio.astype('int64') * 10000 + hog.vn.astype('int64')) * 100 + hog.hn.astype('int64')
     per = per[per.viv_id.isin(viv.viv_id)].copy()
     d = pd.DataFrame({'viv_id': viv.viv_id})
@@ -376,26 +381,13 @@ def harmonize_2002():
 
     print('[2002] household features ...')
     hh = build_hh_features(per[['hh_id', 'head', 'female', 'age', 'schooling', 'employed', 'literate', 'indep', 'indigenous']])
-    geo_hh = per.drop_duplicates('hh_id')[['hh_id', 'viv_id', 'portafolio', 'region', 'comuna', 'comuna92', 'comuna_old']]
+    geo_hh = per.drop_duplicates('hh_id')[['hh_id', 'viv_id', 'portafolio', 'region', 'comuna', 'comuna92', 'comuna_old', 'urban', 'distrito', 'zona']]
     hh = hh.merge(geo_hh, on='hh_id', how='left').merge(d, on='viv_id', how='left').merge(h, on='hh_id', how='left')
     hh['region13'] = hh.region
-    # urban status imputed from CASEN 2003
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.pipeline import make_pipeline
-    c = pd.read_parquet(os.path.join(OUT, 'casen_2003_hh.parquet'))
-    uvars = ['dw_apt', 'dw_precarious', 'wall_solid', 'wall_precarious', 'roof_good', 'floor_dirt', 'water_public', 'water_inside', 'sanit_sewer',
-             'sanit_none', 'elec_public', 'n_bedrooms', 'tenure_rented', 'a_phone', 'a_cable_tv', 'a_computer', 'a_cellphone', 'head_schooling',
-             'mean_schooling_adults', 'n_people', 'frac_employed_adults', 'head_indep']
-    def U(df):
-        X = df[uvars].astype(float).copy()
-        for v in uvars: X[v] = X[v].fillna(c[v].median())
-        for r_ in range(2, 14): X[f'reg_{r_}'] = (df.region13 == r_).astype(float)
-        return X
-    lg = make_pipeline(StandardScaler(), LogisticRegression(max_iter=3000)).fit(U(c), c.urban.to_numpy(), logisticregression__sample_weight=c.weight.to_numpy())
-    hh['urban'] = lg.predict_proba(U(hh))[:, 1]
-    hh['urban_imputed'] = 1.0
-    print(f"[2002] urban imputed: mean P(urban) {hh.urban.mean():.3f} (CASEN 2003 weighted share {np.average(c.urban, weights=c.weight):.3f}); in-sample AUC {__import__('sklearn.metrics', fromlist=['roc_auc_score']).roc_auc_score(c.urban, lg.predict_proba(U(c))[:, 1]):.3f}")
+    hh['urban'] = hh.urban.astype(float)
+    hh['urban_imputed'] = 0.0
+    print(f"[2002] urban share of households {hh.urban.mean():.3f} (INE area code)")
+    per = per.drop(columns='urban')
     per = per.merge(hh[['hh_id', 'urban']], on='hh_id', how='left')
     hh['year'] = 2002
     hh.to_parquet(os.path.join(OUT, 'census_2002_hh.parquet'), index=False)

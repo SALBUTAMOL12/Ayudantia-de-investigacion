@@ -4,12 +4,12 @@ import os, sys
 import numpy as np
 import pandas as pd
 from scripts.directories import data_inter
-from scripts.tools.features import spec_vars
+from scripts.tools.features import spec_vars, add_transforms
 
 HARM = os.path.join(data_inter, 'harmonized')
 year = int(sys.argv[1]) if len(sys.argv) > 1 else 2024
-c = pd.read_parquet(os.path.join(HARM, f'census_{year}_hh.parquet'))
-s = pd.read_parquet(os.path.join(HARM, f'casen_{year}_hh.parquet'))
+c = add_transforms(pd.read_parquet(os.path.join(HARM, f"census_{year}_hh.parquet")))
+s = add_transforms(pd.read_parquet(os.path.join(HARM, f"casen_{year}_hh.parquet")))
 cols = [v for v in dict.fromkeys(spec_vars(year, 'B') + ['urban']) if v in c and v in s]
 rows = []
 for v in cols:

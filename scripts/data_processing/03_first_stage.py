@@ -66,19 +66,19 @@ def fit(year, spec, seed=42):
     cols = list(X.columns)
     if spec == 'A':
         est = LinearRegression()
-    elif spec in ('B', 'K'):
+    elif spec in ('B', 'K', 'N'):
         cv = list(GroupKFold(n_splits=10).split(X.iloc[tr], y[tr], g[tr]))
         est = make_pipeline(StandardScaler(), LassoCV(alphas=np.logspace(-4, 0, 30), cv=cv, n_jobs=-1, max_iter=5000, random_state=seed, precompute=False))
     elif spec == 'G':
         est = HistGradientBoostingRegressor(max_iter=600, learning_rate=0.05, max_leaf_nodes=31, random_state=seed)
     fitkw = {'sample_weight': w[tr]}
-    if spec in ('B', 'K'):
+    if spec in ('B', 'K', 'N'):
         fitkw = {'lassocv__sample_weight': w[tr]}
     est.fit(X.iloc[tr], y[tr], **fitkw)
     r2_tr = r2_score(y[tr], est.predict(X.iloc[tr]), sample_weight=w[tr])
     r2_te = r2_score(y[te], est.predict(X.iloc[te]), sample_weight=w[te])
     # refit on full sample for prediction, keep hold-out metrics
-    if spec in ('B', 'K'):
+    if spec in ('B', 'K', 'N'):
         alpha = est.named_steps['lassocv'].alpha_
         from sklearn.linear_model import Lasso
         est_full = make_pipeline(StandardScaler(), Lasso(alpha=alpha, max_iter=5000, precompute=False))
@@ -112,7 +112,7 @@ def fit(year, spec, seed=42):
     m.to_csv(mf, index=False)
     print(f'[{year} {spec}] n={len(d)} cols={len(cols)} R2 train={r2_tr:.3f} test(held-out comunas)={r2_te:.3f} '
           f'alpha={alpha} nnz={nnz} sig_eta={sig_eta:.3f} sig_eps={sig_eps:.3f}')
-    if spec in ('B', 'K'):
+    if spec in ('B', 'K', 'N'):
         coef = pd.Series(est_full.named_steps['lasso'].coef_, index=cols)
         print(coef[coef != 0].abs().sort_values(ascending=False).head(15).to_string())
     return out

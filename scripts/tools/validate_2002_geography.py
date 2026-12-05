@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Validate the reconstructed 2002 comuna of residence: comuna-level means of dwelling services and of the
-Mapuche share in the reconstructed census vs CASEN 2003 by comuna (313 surveyed comunas). A correct cut gives
-correlations near one; a shifted cut gives correlations near the across-region level only."""
+"""Check the 2002 comuna of residence (INE portafolio table): comuna-level means of dwelling services and of the
+Mapuche share in the census vs CASEN 2003 by comuna (surveyed comunas with >= 50 households). Correct geography
+gives correlations near one (up to CASEN sampling noise). Written for the failed reconstruction, kept as a check."""
 import os
 import numpy as np
 import pandas as pd

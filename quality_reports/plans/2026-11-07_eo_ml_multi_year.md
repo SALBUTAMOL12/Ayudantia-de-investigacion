@@ -1,5 +1,7 @@
 # Plan: EO-ML first stage in every census year (1992, 2002, 2017, 2024)
 
+**SUPERSEDED 2026-11-24:** images were tested and dropped; see `2026-11-06_working-paper-setup.md` (decision of 24 Nov) and the logs of that date. Kept for the record.
+
 Status: DRAFT (2026-11-07; narrowed 2026-11-07 later to Sentinel-2 in 2017 and 2024 only, Landsat rows kept for the record). GPU: `fj-thinkpad` (reachable 2026-11-10; `fj-office` is not).
 
 ## Inputs per year

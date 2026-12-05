@@ -64,7 +64,7 @@ def group_stats(year):
 
 
 if __name__ == '__main__':
-    parts = [group_stats(y) for y in [1992, 2017, 2024] if os.path.exists(os.path.join(HARM, f'census_{y}_per.parquet'))]
+    parts = [group_stats(y) for y in [1992, 2002, 2017, 2024] if os.path.exists(os.path.join(HARM, f'census_{y}_per.parquet'))]
     panel = pd.concat(parts, ignore_index=True)
     panel.to_parquet(os.path.join(data_final, 'groups_panel.parquet'), index=False)
     wide = None

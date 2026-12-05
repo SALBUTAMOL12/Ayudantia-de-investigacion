@@ -1,12 +1,12 @@
 #!/bin/bash
-# 2002 chain: geography reconstruction -> census harmonization -> first stage -> validation -> simulation -> groups -> tables
+# 2002 chain: geography (INE portafolio table, request AH007T0014632) -> census harmonization -> first stage -> validation -> simulation -> groups -> tables
 set -e
 FROM=${1:-1}
 step() { [ "$1" -ge "$FROM" ]; }
 cd "$(dirname "$0")/.."
 L=data/B_inter/logs; mkdir -p $L
-PY="/opt/homebrew/Caskroom/miniforge/base/envs/mapuche-allotments/bin/python -u"
-step 1 && echo "[$(date)] reconstruct geography" && $PY -m scripts.tools.reconstruct_2002_geography > $L/2002_geo.log 2>&1
+PY="${PY:-$(command -v python)} -u"   # run inside the mapuche-allotments env
+step 1 && echo "[$(date)] geography" && $PY -m scripts.tools.build_2002_geography > $L/2002_geo.log 2>&1
 step 2 && echo "[$(date)] 02 census 2002" && $PY -m scripts.data_processing.02_census_harmonize --year 2002 > $L/02_census_2002.log 2>&1
 step 2 && { $PY -m scripts.tools.compare_means 2002 > $L/2002_compare.log 2>&1 || true; }
 step 2 && { $PY -m scripts.tools.validate_2002_geography > $L/2002_geo_validate.log 2>&1 || true; }

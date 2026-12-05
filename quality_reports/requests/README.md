@@ -2,8 +2,9 @@
 
 | Receipt | Filed | Organism | Request | Due |
 |---|---|---|---|---|
-| `Recibo-SAI-AH007T0014632.pdf` | 2026-11-07 | INE | 2002 census microdata **with the portafolio (enumeration-area) table** that locates each observation geographically | 2026-12-07 (+10 working days possible) |
+| `Recibo-SAI-AH007T0014632.pdf` | 2026-11-07 | INE | 2002 census microdata **with the portafolio (enumeration-area) table** that locates each observation geographically | **Answered 2026-11-19**: full 2002 census via INE SFTP incl. `CPV2002_PORTAFOLIOS` (comuna, area, distrito, zona, manzana, localidad, entidad); in `raw/INE/census_2002/ine_AH007T0014632/` |
 | `Recibo-SAI-AH007T0014633.pdf` | 2026-11-07 | INE | Crosswalk `id_vivienda` (public 2024 microdata) -> census geography (ID_ZONA / ID_ENTIDAD / ID_LOCALIDAD; if possible MANZENT, ID_DISTRITO; fallback distrito) | 2026-12-07 (+10 working days possible) |
+| (pending) | 2026-11-20 | INE | 2002 census digital cartography (rural entidad, urban zona/manzana) with keys to `CPV2002_PORTAFOLIOS` (text: `2026-11-20_solicitud_INE_cartografia_censo2002.md`) | — |
 
 Text of the 2024 request: `2026-11-07_solicitud_INE_geografia_censo2024.md`.
 

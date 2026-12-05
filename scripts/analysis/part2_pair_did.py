@@ -4,7 +4,7 @@
 Part 2: contiguous-pair difference-in-differences around the 1993 Indigenous Law.
 
 Units: comunas of origin (mother's comuna, 1992 partition), collapsed from the closed cells of the cohorts
-asked in 1992 (born 1914-1978), observed in 1992 (pre-Law), 2017 and 2024. Pairs: adjacent comunas whose
+asked in 1992 (born 1914-1978), observed in 1992 (pre-Law), 2002, 2017 and 2024. Pairs: adjacent comunas whose
 1992 Mapuche shares differ by at least the threshold (scripts/tools/comuna_pairs.py). Stacked specification
 
     y_{ipt} = sum_t beta_t 1[t] * Share_i + theta_{pt} + e_{ipt},
@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt
 from scripts.directories import data_final, results_tables, results_figures
 from scripts.tools.paper_results import write_macro
 
-YEARS = [1992, 2017, 2024]
+YEARS = [1992, 2002, 2017, 2024]
 
 
 def comuna_panel(spec, cohorts=(1914, 1975)):

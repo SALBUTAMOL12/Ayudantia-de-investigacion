@@ -8,7 +8,11 @@ Recipe (follows the RA's download_batch_s2.py, decisions of 2026-11-10):
   - Cloud mask: COPERNICUS/S2_CLOUD_PROBABILITY < 40, joined on system:index.
   - Terrain (C-) correction with SRTM, coefficients fitted per scene over the batch region (30 m).
   - Per-pixel median of the 10 bands B2-B8A, B11, B12; scaled 0-10000 -> 0-255 uint8;
-    clipped to the union of the zone boxes (256 px x 10 m around each zone point).
+    clipped to the union of the zone boxes.
+  - Boxes (v2, 2026-11-17): true 2.56 km squares in the batch's UTM zone, from scripts/eo_ml/zone_boxes.py
+    (greedy cover at household-density peaks, several boxes per zone). Export in that UTM CRS on a 10 m grid
+    anchored at 0, so every box edge is a pixel edge. (v1, superseded: one box per zone point, in degrees,
+    which made boxes 2.56*cos(lat) km wide.)
   - Batches: zone points grouped in 0.5-degree grid cells, so each export is <= ~60 km a side.
 
     python -m scripts.eo_ml.gee.s2_export batches --year 2017
@@ -16,10 +20,10 @@ Recipe (follows the RA's download_batch_s2.py, decisions of 2026-11-10):
     python -m scripts.eo_ml.gee.s2_export submit  --year 2017                   # all not yet submitted
     python -m scripts.eo_ml.gee.s2_export status  --year 2017
 
-Inputs:  data/B_inter/eo/{year}/zone_points.parquet (scripts/eo_ml/zone_points.py)
+Inputs:  data/B_inter/eo/{year}/zone_points.parquet (zone_points.py), zone_boxes.parquet (zone_boxes.py)
 Outputs: data/B_inter/eo/{year}/zone_batches.csv (zone_id, lon, lat, batch),
-         data/B_inter/eo/{year}/tasks.csv (batch, task_id, description, submitted_at),
-         Drive folder eii_s2_{year}: S2_{year}_B{batch:04d}.tif
+         data/B_inter/eo/{year}/tasks_v2.csv (batch, task_id, description, crs, n_boxes, window, submitted_at),
+         Drive folder eii_s2_{year}_v2: S2_{year}_V2_B{batch:04d}.tif
 Run with the lbn-chile environment (earthengine-api).
 """
 import argparse
@@ -32,7 +36,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[3]
 EO = ROOT / 'data' / 'B_inter' / 'eo'
 
-GEE_PROJECT = 'lbn-chile-496122'
+GEE_PROJECT = 'ml-porverty-chile'   # this paper's project (lbn-chile-496122 used for v1, 2026-11-10)
 L1C_ID = 'COPERNICUS/S2_HARMONIZED'
 CLOUD_ID = 'COPERNICUS/S2_CLOUD_PROBABILITY'
 BANDS = ['B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B11', 'B12']
@@ -40,7 +44,6 @@ CLOUD_PROB_THRESHOLD = 40
 SIZE = 256          # pixels per side of each zone box
 SCALE = 10          # metres
 CELL_DEG = 0.5      # batch grid
-M_PER_DEG = 111319.49079327357
 
 
 # ----------------------------------------------------------------------------- batches
@@ -64,9 +67,9 @@ def ee_init():
     return ee
 
 
-def box(ee, lon, lat):
-    h = 0.5 * SIZE * SCALE / M_PER_DEG
-    return ee.Geometry.Rectangle([lon - h, lat - h, lon + h, lat + h])
+def box(ee, x, y, crs):
+    h = SIZE * SCALE / 2
+    return ee.Geometry.Rectangle([x - h, y - h, x + h, y + h], ee.Projection(crs), False)
 
 
 def terrain_correction(ee, region, smooth=5):
@@ -94,8 +97,8 @@ def terrain_correction(ee, region, smooth=5):
     return _tc
 
 
-def batch_image(ee, year, pts):
-    region = ee.FeatureCollection([ee.Feature(box(ee, x, y)) for x, y in zip(pts.lon, pts.lat)]).union(1).geometry()
+def batch_image(ee, year, pts, crs):
+    region = ee.FeatureCollection([ee.Feature(box(ee, x, y, crs)) for x, y in zip(pts.x, pts.y)]).union(1).geometry()
     # census year; if there is no scene at all (offshore islands), widen to year +- 1
     for y0, y1 in [(year, year + 1), (year - 1, year + 2)]:
         flt = ee.Filter.And(ee.Filter.bounds(region), ee.Filter.date(f'{y0}-01-01', f'{y1}-01-01'))
@@ -129,11 +132,11 @@ def expand(tokens, all_batches):
     return sorted(out & set(all_batches))
 
 
-def submit(year, tokens, folder):
+def submit(year, tokens, folder, priority=100):
     ee = ee_init()
     d = EO / str(year)
-    zb = pd.read_csv(d / 'zone_batches.csv')
-    log = d / 'tasks.csv'
+    zb = pd.read_parquet(d / 'zone_boxes.parquet')
+    log = d / 'tasks_v2.csv'
     done = set()
     if log.exists():   # submitted batches, except those whose latest task failed or was cancelled
         last = pd.read_csv(log).drop_duplicates('batch', keep='last')
@@ -143,24 +146,29 @@ def submit(year, tokens, folder):
     print(f'submitting {len(todo)} batches (already submitted: {len(done)})')
     for b in todo:
         pts = zb[zb.batch == b]
-        img, region, window = batch_image(ee, year, pts)
+        crs = pts.crs.iloc[0]
+        img, region, window = batch_image(ee, year, pts, crs)
         if img is None:
             print(f'  batch {b}: {window}, skipped')
             continue
-        desc = f'S2_{year}_B{b:04d}'
+        desc = f'S2_{year}_V2_B{b:04d}'
+        h = SIZE * SCALE / 2
+        bounds = ee.Geometry.Rectangle([pts.x.min() - h, pts.y.min() - h, pts.x.max() + h, pts.y.max() + h],
+                                       ee.Projection(crs), False)
         task = ee.batch.Export.image.toDrive(image=img, description=desc, folder=folder, fileNamePrefix=desc,
-                                             region=region.bounds(1), scale=SCALE, crs='EPSG:4326',
-                                             maxPixels=1e13, fileFormat='GeoTIFF')
+                                             region=bounds, crs=crs, crsTransform=[SCALE, 0, 0, 0, -SCALE, 0],
+                                             maxPixels=1e13, fileFormat='GeoTIFF',
+                                             **({'priority': priority} if priority != 100 else {}))
         task.start()
-        row = pd.DataFrame([dict(batch=b, task_id=task.id, description=desc, n_zones=len(pts), window=window,
+        row = pd.DataFrame([dict(batch=b, task_id=task.id, description=desc, crs=crs, n_boxes=len(pts), window=window,
                                  submitted_at=time.strftime('%Y-%m-%d %H:%M:%S'))])
         row.to_csv(log, mode='a', header=not log.exists(), index=False)
-        print(f'  {desc}: {len(pts)} zones, task {task.id}')
+        print(f'  {desc}: {len(pts)} boxes, {crs}, task {task.id}')
 
 
 def status(year):
     ee = ee_init()
-    log = pd.read_csv(EO / str(year) / 'tasks.csv').drop_duplicates('batch', keep='last')
+    log = pd.read_csv(EO / str(year) / 'tasks_v2.csv').drop_duplicates('batch', keep='last')
     st = {t['id']: t for t in ee.data.getTaskList()}
     log['state'] = log.task_id.map(lambda i: st.get(i, {}).get('state', 'UNKNOWN'))
     log['error'] = log.task_id.map(lambda i: st.get(i, {}).get('error_message', ''))
@@ -175,12 +183,13 @@ def main():
     ap.add_argument('cmd', choices=['batches', 'submit', 'status'])
     ap.add_argument('--year', type=int, default=2017)
     ap.add_argument('--batches', nargs='*', default=None, help='ids or ranges, e.g. 0-4 7')
-    ap.add_argument('--folder', default=None, help='Drive folder (default eii_s2_{year})')
+    ap.add_argument('--folder', default=None, help='Drive folder (default eii_s2_{year}_v2)')
+    ap.add_argument('--priority', type=int, default=100, help='Earth Engine task priority (commercial projects only; default 100)')
     a = ap.parse_args()
     if a.cmd == 'batches':
         make_batches(a.year)
     elif a.cmd == 'submit':
-        submit(a.year, a.batches, a.folder or f'eii_s2_{a.year}')
+        submit(a.year, a.batches, a.folder or f'eii_s2_{a.year}_v2', a.priority)
     else:
         status(a.year)
 

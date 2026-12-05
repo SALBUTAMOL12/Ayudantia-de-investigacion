@@ -13,7 +13,8 @@ built from a reproducible pipeline laid out like `mapuche-allotments`.
    (ELL two-stage, OLS, parametric error simulation);
    (b) same census-available information, LASSO first stage with empirical-residual
    simulation (the model that the imagery column extends);
-   (c) (b) + features extracted from Sentinel-2 imagery through the household-to-zone
+   (c) [REVISED 2026-11-24, see the end of this file: zone census attributes, no images]
+   (b) + features extracted from Sentinel-2 imagery through the household-to-zone
    probabilistic expansion (proposal architecture).
 2. **History of the gap, 1992–2024.** Closed groups g = (5-year birth cohort, sex,
    comuna where the mother lived at birth; 1992 comuna vintage) built from each census.
@@ -123,3 +124,15 @@ Overleaf draft `main.tex` with all sections, real numbers from `results/paper_nu
 - 2026-11-10 — GPU machine is `fj-thinkpad` (Tailscale SSH works; RTX 2000 Ada 8 GB, miniforge, Earth Engine credentials,
   no Dropbox). Felipe will pick up the imagery step from that machine. Repo committed and pushed for the first time,
   including quality_reports/ (plans, session logs, INE receipts). CLAUDE.md and README rewritten to the current design.
+
+## Decision 2026-11-24 (Felipe): column (c) = zone census attributes, no images, no ethnicity
+- CASEN: ln y on spec B + E[F|x,c] = sum_z P(z|x,c) F_z (averages, not replicas). P: logit within comuna x area trained on the census, without
+  ethnicity. F: zone means of the spec-B variables + ln households, without the indigenous share. Census: the true zone. Ethnicity is in none of x, P, F.
+- Why no ethnicity: the paper measures the gap, so the gap must come from x and location. Identifying assumption: given x and location, expected income does not depend on ethnicity.
+  It cannot be checked in CASEN (not representative of indigenous people), so the CASEN error by ethnicity is neither a selection criterion nor a reported bias.
+- Why no images: CASEN (ridge, LASSO, boosting, Daoud et al. head) gains <= .0016 over zone attributes; with exact zones (2024 aggregates on 2017 zones)
+  +.0004 (-.0009, .0018) for predicted income. Rural Araucania: +.008 (.004, .014) and +.013 (-.001, .031) in ridge, none reliable in boosting; the local indigenous gap left
+  after zone attributes (-1.6 of -8.3 log points x 100) moves by 0.4 at most. Not published as a finding.
+- Fit, CASEN 2017, held-out comunas: LASSO .577 -> .595 (+.017 [.011, .025]); boosting .596 -> .607 (+.010 [.005, .016]).
+- Not validated: the zone coefficients at the true zone (implied extra R2 .024). Not done: 2024; the pipeline (03/04) still runs A, B, K, G only.
+- Text still to change: `main.tex`, `README.md`. Undecided: whether the paper keeps the RA's 2017 pilot.

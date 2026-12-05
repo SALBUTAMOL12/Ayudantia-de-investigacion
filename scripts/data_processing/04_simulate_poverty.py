@@ -9,7 +9,9 @@ For each year and spec, R replications:
   spec B/K : beta_r from a comuna-cluster bootstrap refit of the LASSO (fixed alpha);
              u = eta_c (normal) + eps drawn from the empirical residuals of the fitted-value
              decile of the household (heteroskedastic, non-normal).
-Poverty: y_hh = exp(lny_pc) * n ; poor if y_hh < line_hh (official line of the year).
+Poverty: y_hh = exp(lny_pc + c) * n ; poor if y_hh < line_hh (official line of the year). c is a constant
+chosen so that the national person poverty rate equals the CASEN official rate (calibration, 2026-11-30;
+written to B_inter/models/calibration.csv; --no-calibrate for the raw model).
 
 Outputs in B_inter/simulations/:
   {year}_{spec}_cells.csv      mean and sd over replications of the poverty rate, FGT1,
@@ -58,7 +60,7 @@ def census_lines(hh, year):
                  'rent': (lr.loc[1.0, 'lp_pc'] * n ** 0.7, lr.loc[1.0, 'li_pc'] * n ** 0.7)}
         return lines, p_rent
     if year == 2002:
-        # urban status is an imputed probability in the 2002 census; lines drawn per replication (Agostini/MIDEPLAN 2003 lines)
+        # 2002 urban status is INE's area code (0/1; it was an imputed probability before the portafolio table); lines drawn per replication (Agostini/MIDEPLAN 2003 lines)
         p_urb = hh.urban.to_numpy(float)
         return {'own': (29473.0 * n, 16842.0 * n), 'rent': (43712.0 * n, 21856.0 * n)}, p_urb
     if year == 1992:
@@ -88,7 +90,7 @@ def bootstrap_lasso(year, spec, R, seed):
     for r in range(R):
         pick = rng.integers(0, len(uniq), len(uniq))
         idx = np.concatenate([idx_by_c[k] for k in pick])
-        pipe = make_pipeline(StandardScaler(), Lasso(alpha=m['alpha'], max_iter=3000, precompute=False))
+        pipe = make_pipeline(StandardScaler(), Lasso(alpha=m['alpha'], max_iter=3000, precompute=True))
         pipe.fit(X[idx], y[idx], lasso__sample_weight=w[idx])
         sc, la = pipe.named_steps['standardscaler'], pipe.named_steps['lasso']
         coefs.append(la.coef_ / sc.scale_); ints.append(la.intercept_ - np.sum(la.coef_ * sc.mean_ / sc.scale_))
@@ -99,7 +101,14 @@ def bootstrap_lasso(year, spec, R, seed):
     return coefs, ints
 
 
-def run(year, spec, R=200, seed=7):
+def official_poverty(year):
+    """CASEN official person poverty rate of the survey paired with the census (2002 -> CASEN 2003)."""
+    d = pd.read_parquet(os.path.join(HARM, f'casen_{year}_hh.parquet'), columns=['ypc', 'weight', 'numper', 'poor_official'])
+    d = d[(d.ypc > 0) & d.ypc.notna() & d.poor_official.notna()]
+    return float(np.average(d.poor_official, weights=d.weight * d.numper))
+
+
+def run(year, spec, R=200, seed=7, calibrate=True):
     rng = np.random.default_rng(seed)
     m = joblib.load(os.path.join(MOD, f'{year}_{spec}.joblib'))
     print(f'[{year} {spec}] loading census ...')
@@ -176,9 +185,51 @@ def run(year, spec, R=200, seed=7):
     svalid = skey.notna().all(axis=1).to_numpy() & (coh == 1)
     scodes, suniq = pd.factorize(pd.MultiIndex.from_frame(skey[svalid]))
     S_ = len(suniq); sn = np.bincount(scodes, minlength=S_).astype(float); spoor = np.zeros((R, S_))
+    def draw_lny(r, rg):
+        lny = X @ coefs[r].astype(np.float32) + ints[r]
+        eta = rg.normal(0, sig_eta, len(cuniq))[ccodes]
+        if spec == 'A':
+            eps = rg.normal(0, sig_eps, len(hh))
+        else:
+            eps = np.empty(len(hh), np.float32)
+            for k in range(10):
+                mk = dec == k
+                pool = res_pool.get(k, np.concatenate(list(res_pool.values())))
+                eps[mk] = rg.choice(pool, mk.sum(), replace=True)
+        return lny + eta + eps
+
+    def draw_line(rg):
+        if p_rent is None:
+            return line_hh, line_ext
+        rent_r = rg.random(len(hh)) < p_rent
+        return (np.where(rent_r, lines_by['rent'][0], lines_by['own'][0]),
+                np.where(rent_r, lines_by['rent'][1], lines_by['own'][1]))
+
+    # ---- calibration (decided 2026-11-30): one constant c added to log income of every census household so that
+    # the national person poverty rate equals the CASEN official rate. It absorbs level differences between the
+    # census and the survey (labor variables measured with one main-activity question in the census, fieldwork
+    # month, survey year) and leaves the fit (held-out R^2) unchanged. c is the weighted quantile of
+    # log(line / y) over Rc draws, so the calibration is exact on those draws.
+    cal = 0.0
+    if calibrate:
+        target = official_poverty(year)
+        hw = np.bincount(pidx, minlength=len(hh)).astype(float)      # persons per household
+        Rc = min(R, 20); rgc = np.random.default_rng(seed + 1000)
+        z = np.concatenate([np.log(draw_line(rgc)[0]) - np.log(n) - draw_lny(r, rgc) for r in range(Rc)])
+        wz = np.tile(hw, Rc)
+        o = np.argsort(z); cw = np.cumsum(wz[o]) / wz.sum()
+        # poor iff lny + c < log(line / n), i.e. z > c: share poor = 1 - F(c) = target
+        cal = float(z[o][np.searchsorted(cw, 1 - target)])
+        raw = np.average(z > 0, weights=wz)
+        print(f'[{year} {spec}] calibration: raw poverty {raw:.4f} -> target {target:.4f}, shift in log income {cal:+.4f}')
+        cf = os.path.join(MOD, 'calibration.csv')
+        row = pd.DataFrame([dict(year=year, spec=spec, official=target, raw=raw, shift=cal)])
+        if os.path.exists(cf):
+            old = pd.read_csv(cf); row = pd.concat([old[~((old.year == year) & (old.spec == spec))], row])
+        row.sort_values(['year', 'spec']).to_csv(cf, index=False)
     print(f'[{year} {spec}] simulating R={R} on {len(hh):,} households / {len(per):,} persons ...')
     for r in range(R):
-        lny = X @ coefs[r].astype(np.float32) + ints[r]
+        lny = X @ coefs[r].astype(np.float32) + ints[r] + cal
         eta = rng.normal(0, sig_eta, len(cuniq))[ccodes]
         if spec == 'A':
             eps = rng.normal(0, sig_eps, len(hh))
@@ -216,6 +267,10 @@ def run(year, spec, R=200, seed=7):
                              fgt1=a['fgt1'][:, k].mean() / a['n'][k], fgt1_sd=(a['fgt1'][:, k] / a['n'][k]).std(ddof=1),
                              extreme=a['ext'][:, k].mean() / a['n'][k], extreme_sd=(a['ext'][:, k] / a['n'][k]).std(ddof=1)))
     pd.DataFrame(rows).to_csv(os.path.join(SIM, f'{year}_{spec}_cells.csv'), index=False)
+    # replica-level counts of poor persons for the Part 1 cells (CIs of differences between groups need the joint draws)
+    np.savez(os.path.join(SIM, f'{year}_{spec}_reps.npz'),
+             **{f'{nm}_poor': acc[nm]['poor'] for nm in ('eth_x_urban', 'pueblo', 'all')},
+             **{f'{nm}_n': acc[nm]['n'] for nm in ('eth_x_urban', 'pueblo', 'all')})
     gdf = pd.DataFrame({'cohort5': guniq.get_level_values(0), 'female': guniq.get_level_values(1),
                         'mother_comuna': guniq.get_level_values(2), 'n': gn,
                         'poor': gpoor.mean(0) / gn, 'poor_sd': (gpoor / gn).std(0, ddof=1),
@@ -279,12 +334,13 @@ if __name__ == '__main__':
     ap.add_argument('--spec', nargs='*', default=['A', 'B'])
     ap.add_argument('--R', type=int, default=200)
     ap.add_argument('--validate', action='store_true')
+    ap.add_argument('--no-calibrate', action='store_true', help='skip the national poverty calibration (raw model)')
     a = ap.parse_args()
     for y in a.year:
         for s in a.spec:
             if a.validate:
                 validate(y, s)
             else:
-                run(y, s, a.R)
+                run(y, s, a.R, calibrate=not a.no_calibrate)
 
 
